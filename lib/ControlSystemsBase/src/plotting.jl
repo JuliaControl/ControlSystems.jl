@@ -293,7 +293,9 @@ _span(vec) = -(reverse(extrema(vec))...)
     grid   --> true
 
     for (si,s) = enumerate(systems)
-        if plotphase && adjust_phase_start && isrational(s)
+        # The integrator excess requires the poles and zeros, which are not available for, e.g., uncertain or dual numbers. The phase of such systems is not adjusted.
+        adjust_phase_s = adjust_phase_start == true && isrational(s) && real(float(numeric_type(s))) <: AbstractFloat
+        if plotphase && adjust_phase_s
             intexcess = integrator_excess(s)
         end
         mag, phase = bode(s, w; unwrap=false, balance)
@@ -329,17 +331,19 @@ _span(vec) = -(reverse(extrema(vec))...)
                         label --> lab
                     end
                     group     --> group_ind
-                    if adaptive
+                    # The downsampling compares the magnitudes, which is not supported by all number types (e.g., uncertain numbers)
+                    if adaptive && eltype(magdata) <: AbstractFloat
                         lmag = _PlotScale == "dB" ? magdata : log.(magdata)
                         wsi, _, inds = downsample(ws, lmag, _span(lmag)/500)
                         wsi, magdata[inds]
                     else
+                        inds = eachindex(ws)
                         ws, magdata
                     end
                 end
                 plotphase || continue
 
-                if adjust_phase_start == true && isrational(s)
+                if adjust_phase_s
                     if intexcess != 0
                         # Snap phase so that it starts at -90*intexcess
                         nineties = round(Int, phasedata[1] / 90)

@@ -83,6 +83,30 @@ end
   @test inds[1] == 1 && inds[end] == 100
 end
 
+@testset "bodeplot of systems with uncertain coefficients" begin
+  using MonteCarloMeasurements
+  w = exp10.(-2:0.05:2)
+  ω = 1 ± 0.1
+  ζ = 0.3 .. 0.4
+  G = tf(ω^2, [1, 2ζ*ω, ω^2])
+  for sys in (G, ss(G))
+    p = bodeplot(sys, w)
+    @test length(p.subplots) == 2
+    mag, phase = bode(sys, w)
+    magseries = first(p.subplots[1].series_list)
+    @test magseries[:x] == w # All frequencies are plotted since uncertain magnitudes are not downsampled
+    @test length(p.subplots[2].series_list) >= 1
+  end
+  p = bodeplot(c2d(ss(G), 0.1), w, plotphase=false, hz=true)
+  @test length(p.subplots) == 1
+  @test first(p.subplots[1].series_list)[:x] ≈ w ./ (2π)
+
+  # The phase of systems with complex floating-point coefficients is adjusted as for real coefficients
+  wc = exp10.(range(-2, 1, length=41))
+  phase_start(G) = first(bodeplot(G, wc).subplots[2].series_list)[:y][1]
+  @test phase_start(tf(1.0 + 0im, [1.0, 0, 0, 0])) ≈ phase_start(tf(1.0, [1.0, 0, 0, 0])) ≈ -270
+end
+
 @testset "nyquistplot limits" begin
   using ControlSystemsBase: nyquist_limits, nyquist_limit_mask, _nyquist_limit_circles
   s = tf("s")
