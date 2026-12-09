@@ -294,7 +294,7 @@ _span(vec) = -(reverse(extrema(vec))...)
 
     for (si,s) = enumerate(systems)
         # The integrator excess requires the poles and zeros, which are not available for, e.g., uncertain or dual numbers. The phase of such systems is not adjusted.
-        adjust_phase_s = adjust_phase_start == true && isrational(s) && float(numeric_type(s)) <: AbstractFloat
+        adjust_phase_s = adjust_phase_start == true && isrational(s) && real(float(numeric_type(s))) <: AbstractFloat
         if plotphase && adjust_phase_s
             intexcess = integrator_excess(s)
         end
