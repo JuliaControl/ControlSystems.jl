@@ -83,6 +83,17 @@ end
   @test inds[1] == 1 && inds[end] == 100
 end
 
+@testset "bodeplot of systems with uncertain coefficients" begin
+  using MonteCarloMeasurements
+  w = exp10.(-2:0.05:2)
+  ω = 1 ± 0.1
+  ζ = 0.3 .. 0.4
+  G = tf(ω^2, [1, 2ζ*ω, ω^2])
+  @test bodeplot(G, w) isa Plots.Plot
+  @test bodeplot(ss(G), w) isa Plots.Plot
+  @test bodeplot(c2d(ss(G), 0.1), w, plotphase=false, hz=true) isa Plots.Plot
+end
+
 @testset "nyquistplot limits" begin
   using ControlSystemsBase: nyquist_limits, nyquist_limit_mask, _nyquist_limit_circles
   s = tf("s")
