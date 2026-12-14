@@ -110,7 +110,7 @@ sys_prewarp = c2d(C_222_d, 0.01, :tustin, w_prewarp=10)
 @test sys_prewarp ≈ matlab_prewarp atol = 1e-12
 
 
-#=
+
 
 # dab
 import DSP: conv
@@ -146,7 +146,7 @@ p = poles(Gcl)
 
 pd = c2d_poly2poly(A, 0.1)
 @test pd ≈ denvec(c2d(P, 0.1))[]
-=#
+
 
 @testset "d2c_exact" begin
     @info "Testing d2c_exact"
