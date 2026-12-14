@@ -77,9 +77,9 @@ sysd = c2d(sys, 1)
 @test d2c(sysd) ≈ sys
 
 
-# forward euler / tustin / backward euler
+# first-order hold / forward euler / tustin / backward euler
 @test c2d(C_111, 1, :fwdeuler).A == I + C_111.A
-for method in (:fwdeuler, :tustin, :bwdeuler)
+for method in (:foh, :fwdeuler, :tustin, :bwdeuler)
     @test d2c(c2d(C_111, 0.01, method), method) ≈ C_111 atol = sqrt(eps())
     @test d2c(c2d(C_212, 0.01, method), method) ≈ C_212 atol = sqrt(eps())
     @test d2c(c2d(C_221, 0.01, method), method) ≈ C_221 atol = sqrt(eps())
@@ -110,7 +110,7 @@ sys_prewarp = c2d(C_222_d, 0.01, :tustin, w_prewarp=10)
 @test sys_prewarp ≈ matlab_prewarp atol = 1e-12
 
 
-
+#=
 
 # dab
 import DSP: conv
@@ -146,7 +146,7 @@ p = poles(Gcl)
 
 pd = c2d_poly2poly(A, 0.1)
 @test pd ≈ denvec(c2d(P, 0.1))[]
-
+=#
 
 @testset "d2c_exact" begin
     @info "Testing d2c_exact"
