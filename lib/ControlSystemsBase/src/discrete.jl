@@ -125,12 +125,12 @@ function d2c(sys::AbstractStateSpace{<:Discrete}, method::Symbol=:zoh; w_prewarp
         Z = zeros(T, nx, nx)
         M = exp!([Ac*sys.Ts sys.Ts*I Z;
             Z Z I;
-            zeros(T, nx, nx+2*nx)])
-        M1 = M[1:nx, nx+1:nx+nx]
-        M2 = M[1:nx, nx+nx+1:nx+2*nx]
-        Bc = (M1 + (A-I)*M2)\B
+            Z Z Z])
+        G = M[1:nx, nx+1:2*nx]
+        H = M[1:nx, 2*nx+1:3*nx]
+        Bc = (G + (A-I)*H)\B
         Cc = C
-        Dc = D - C*M2*Bc
+        Dc = D - C*H*Bc
     elseif method === :fwdeuler
         Ac = (A-I)./sys.Ts
         Bc = B./sys.Ts
