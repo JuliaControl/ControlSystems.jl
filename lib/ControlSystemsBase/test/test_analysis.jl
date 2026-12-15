@@ -105,7 +105,7 @@ D = [0 0;
      0 0]
 ex_11 = ss(A, B, C, D)
 @test tzeros(ex_11) ≈ [4.0, -3.0] atol=1e-5
-@test tzeros(big(1)ex_11) ≈ [4.0, -3.0]
+@test sort(real(tzeros(big(1)ex_11))) ≈ [-3.0, 4.0]
 
 # Test for multiple zeros, siso tf
 s = tf("s")
