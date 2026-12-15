@@ -95,7 +95,9 @@ end
 """
     d2c(sys::AbstractStateSpace{<:Discrete}, method::Symbol = :zoh; w_prewarp=0)
 
-Convert discrete-time system to a continuous time system, assuming that the discrete-time system was discretized using `method`. Available methods are `:zoh, :fwdeuler´.
+Convert discrete-time system to a continuous time system, assuming that the discrete-time system was discretized using `method`. 
+
+Available methods are `:zoh`, `:foh`, `:fwdeuler`, `:bwdeuler`, and `:tustin`.
 
 - `w_prewarp`: Frequency for pre-warping when using the Tustin method, has no effect for other methods.
 
@@ -103,6 +105,7 @@ See also [`d2c_exact`](@ref).
 """
 function d2c(sys::AbstractStateSpace{<:Discrete}, method::Symbol=:zoh; w_prewarp=0)
     A, B, C, D = ssdata(sys)
+    T = promote_type(eltype.((A,B,C,D))...)
     ny, nu = size(sys)
     nx = nstates(sys)
     if method === :zoh
@@ -114,6 +117,20 @@ function d2c(sys::AbstractStateSpace{<:Discrete}, method::Symbol=:zoh; w_prewarp
             Ac,Bc = real.((Ac, Bc))
         end
         Cc, Dc = C, D
+    elseif method === :foh
+        Ac = log(A)./sys.Ts
+        if eltype(A) <: Real
+            Ac = real(Ac)
+        end
+        Z = zeros(T, nx, nx)
+        M = exp!([Ac*sys.Ts sys.Ts*I Z;
+            Z Z I;
+            Z Z Z])
+        G = M[1:nx, nx+1:2*nx]
+        H = M[1:nx, 2*nx+1:3*nx]
+        Bc = (G + (A-I)*H)\B
+        Cc = C
+        Dc = D - C*H*Bc
     elseif method === :fwdeuler
         Ac = (A-I)./sys.Ts
         Bc = B./sys.Ts
