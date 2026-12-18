@@ -64,24 +64,30 @@ function count_eigval_multiplicity(p, location, e=nothing; scale=maximum(abs, p,
     for i = 1:n
         # if we count i poles within the circle assuming i integrators, we return i
         tol = radius(i)
-        if count(p->abs(p-location) <= tol, p) == i
-            if e === nothing && !iszero(scale)
-                q = [(pj-location)/scale for pj in p if abs(pj-location) <= tol]
-                # Ascending coefficients of prod(z - qj), built in place. Check all
-                # coefficients: a zero centroid alone also accepts symmetric slow modes.
-                coefficients = fill(zero(first(q)), i+1)
-                coefficients[end] = one(first(q))
-                for (j, qj) in enumerate(q)
-                    for k in i-j+1:i
-                        coefficients[k] -= qj*coefficients[k+1]
-                    end
-                end
-                maximum(abs, @view(coefficients[1:i])) <= i*η || continue
-            end
-            return (i, tol)
-        end
+        _is_eigval_cluster(p, location, i, tol, e === nothing ? scale : zero(scale), η) && return (i, tol)
     end
     (0, radius(1))
+end
+
+"""
+    _is_eigval_cluster(p, location, i, tol, scale, η)
+
+Return `true` if exactly `i` elements of `p` are located within the radius `tol` around `location`, and, unless `scale` is zero, the monic polynomial with roots `(p[j] - location)/scale` for these elements has all coefficients other than the leading one of magnitude at most `i*η`. This is the test that [`count_eigval_multiplicity`](@ref ControlSystemsBase.count_eigval_multiplicity) performs for the candidate multiplicity `i`.
+"""
+function _is_eigval_cluster(p, location, i, tol, scale, η)
+    count(p->abs(p-location) <= tol, p) == i || return false
+    iszero(scale) && return true
+    q = [(pj-location)/scale for pj in p if abs(pj-location) <= tol]
+    # Ascending coefficients of prod(z - qj), built in place. Check all
+    # coefficients: a zero centroid alone also accepts symmetric slow modes.
+    coefficients = fill(zero(first(q)), i+1)
+    coefficients[end] = one(first(q))
+    for (j, qj) in enumerate(q)
+        for k in i-j+1:i
+            coefficients[k] -= qj*coefficients[k+1]
+        end
+    end
+    maximum(abs, @view(coefficients[1:i])) <= i*η
 end
 
 """
