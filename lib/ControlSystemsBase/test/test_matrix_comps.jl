@@ -481,6 +481,83 @@ res = observability(sys)
 @test all(==(3), res.ranks)
 @test all(<(sqrt(eps())), res.sigma_min)
 
+# stabilizability and detectability
+A = [-1.0 0; 0 2]
+B = [0.0; 1;;]
+res = controllability(A, B)
+@test !res.iscontrollable
+@test res.isstabilizable
+@test length(res.poles) == 2
+@test res.ranks[findfirst(≈(-1), real.(res.poles))] == 1
+@test !controllability([1.0 0; 0 -2], B).isstabilizable
+res = observability(A, B')
+@test !res.isobservable
+@test res.isdetectable
+@test !observability([1.0 0; 0 -2], B').isdetectable
+
+# The stability region depends on the time evolution
+A = [0.5 0; 0 -2] # The uncontrollable mode is unstable in continuous time and stable in discrete time
+@test !controllability(Continuous, A, B).isstabilizable
+@test controllability(Discrete, A, B).isstabilizable
+@test controllability(ss(A, B, [1 1], 0, 0.1)).isstabilizable
+@test !controllability(ss(A, B, [1 1], 0)).isstabilizable
+@test observability(Discrete, A, B').isdetectable
+@test observability(ss(A, B, B', 0, 0.1)).isdetectable
+@test !observability(ss(A, B, B', 0)).isdetectable
+
+# Uncontrollable modes on the stability boundary
+A = [0.0 0; 0 -1]
+res = controllability(A, [0.0; 1;;])
+@test !res.isstabilizable
+@test res.poles[findfirst(iszero, res.poles)] === 0.0
+@test !controllability(Discrete, [1.0 0; 0 0.5], [0.0; 1;;]).isstabilizable
+@test !controllability([0 1.0 0; -1 0 0; 0 0 -1], [0.0; 0; 1;;]).isstabilizable # Uncontrollable undamped oscillation
+@test controllability([0 1.0 0; -1 0 0; 0 0 -1], [0.0; 1; 0;;]).isstabilizable
+
+# Uncontrollable repeated eigenvalues
+for λ in (0.0, -1.0, 2.0)
+    A = [λ 1 0; 0 λ 0; 0 0 -3]
+    B = [0.0; 0; 1;;]
+    res = controllability(A, B)
+    @test !res.iscontrollable
+    @test res.isstabilizable == (λ < 0)
+    @test count(==(λ), res.poles) == 2
+    res = observability(A', B')
+    @test !res.isobservable
+    @test res.isdetectable == (λ < 0)
+end
+# A controllable Jordan block of size two and an uncontrollable simple eigenvalue at the same
+# location, in non-modal coordinates. The computed eigenvalues of the Jordan block are perturbed by
+# about √ϵ, and depending on the coordinates, so is the computed simple eigenvalue. The rank
+# condition at the computed eigenvalues may then be met for the default tolerance.
+for seed in 1:5, λ in (0.0, -1.0, 1.0)
+    T = randn(MersenneTwister(seed), 4, 4)
+    A = T*[λ 1 0 0; 0 λ 0 0; 0 0 λ 0; 0 0 0 -2]/T
+    res = controllability(A, T*[0.0; 1; 0; 1;;])
+    @test !res.iscontrollable
+    @test res.isstabilizable == (λ < 0)
+    @test count(≈(λ, atol=1e-12), res.poles) == 3
+    res = observability(A', (T*[0.0; 1; 0; 1;;])')
+    @test !res.isobservable
+    @test res.isdetectable == (λ < 0)
+    A = T*[λ 1 0 0; 0 λ 0 0; 0 0 -3 0; 0 0 0 -2]/T # A single Jordan block
+    @test controllability(A, T*[0.0; 1; 1; 1;;]).iscontrollable
+    @test !controllability(A, T*[1.0; 0; 1; 1;;]).iscontrollable
+    @test controllability(A, T*[1.0; 0; 1; 1;;]).isstabilizable == (λ < 0)
+end
+let # A double complex eigenvalue in a Jordan block that is not controllable
+    J = [0 1.0; -1 0]
+    A = [J I(2) zeros(2); zeros(2, 2) J zeros(2); zeros(1, 4) -1]
+    B = [zeros(4); 1;;]
+    res = controllability(A, B)
+    @test !res.iscontrollable
+    @test !res.isstabilizable
+    res = controllability(A - 0.1I, B)
+    @test !res.iscontrollable
+    @test res.isstabilizable
+end
+@test controllability(zeros(0, 0), zeros(0, 1)).isstabilizable
+
 
 ## https://github.com/JuliaControl/ControlSystems.jl/issues/1014
 P_test = zpk(

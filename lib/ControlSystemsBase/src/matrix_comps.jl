@@ -174,52 +174,122 @@ ctrb(sys::AbstractStateSpace) = ctrb(sys.A, sys.B)
 
 """
     controllability(A, B; atol, rtol)
+    controllability(te, A, B; atol, rtol)
     controllability(sys; atol, rtol)
 
-Check for controllability of the pair `(A, B)` or `sys` using the PHB test.
+Check for controllability and stabilizability of the pair `(A, B)` or `sys` using the Popov–Belevitch–Hautus (PBH) test.
 
-The return value contains the field `iscontrollable` which is `true` if the rank condition is met at all eigenvalues of `A`, and `false` otherwise. The returned structure also contains the rank and smallest singular value at each individual eigenvalue of `A` in the fields `ranks` and `sigma_min`.
+The return value is a named tuple with the fields
+- `iscontrollable`: `true` if the rank condition is met at all eigenvalues of `A`.
+- `ranks`: the rank of `[λI-A B]` at each eigenvalue `λ` in `poles`.
+- `sigma_min`: the smallest singular value of `[λI-A B]` at each eigenvalue `λ` in `poles`.
+- `isstabilizable`: `true` if the rank condition is met at all eigenvalues of `A` that are not asymptotically stable, i.e., eigenvalues with nonnegative real part in continuous time and eigenvalues with magnitude greater than or equal to one in discrete time.
+- `poles`: the eigenvalues of `A` at which the test is performed.
+
+The time evolution `te` (`Continuous` or `Discrete`) determines the stability region used for the stabilizability test. The method without `te` treats the pair as a continuous-time system, and the method accepting `sys` uses the time evolution of `sys`.
+
+A computed eigenvalue of `A` that belongs to a Jordan block of size `k` is perturbed by rounding errors of order `ϵ^(1/k)`, and the rank condition evaluated at a perturbed eigenvalue may be met although it is not met at the exact eigenvalue. Computed eigenvalues that form a cluster around a repeated eigenvalue, as determined by the test of `ControlSystemsBase.count_eigval_multiplicity`, are therefore replaced by the mean of the cluster, which is perturbed by rounding errors of order `ϵ`. Eigenvalues in the origin (one in discrete time) are replaced by the exact value. An eigenvalue is classified as not asymptotically stable if its distance to the stability boundary is smaller than a tolerance proportional to `ϵ` and the norm of `A`.
 
 Technically, this function checks for controllability from the origin, also called reachability.
+
+See also [`observability`](@ref), [`ctrb`](@ref).
 """
-function controllability(A::AbstractMatrix{T}, B; atol::Real=0, rtol::Real=atol>0 ? 0 : size(A,1)*eps(float(T))) where T
-    n = LinearAlgebra.checksquare(A)
-    p = eigvals(A)
-    ranks = zeros(Int, n)
-    sigma_min = similar(A, float(T), n)
-    for i = 1:n
-        sigmas = svdvals([(p[i]*I - A) B])
-        r = count(>=(max(atol, rtol*sigmas[1])), sigmas)
-        ranks[i] = r
-        sigma_min[i] = sigmas[end]
-    end
-    (; iscontrollable = all(==(n), ranks), ranks, sigma_min)
+function controllability(te::TimeEvolType, A::AbstractMatrix{T}, B; atol::Real=0, rtol::Real=atol>0 ? 0 : size(A,1)*eps(float(T))) where T
+    LinearAlgebra.checksquare(A)
+    size(B, 1) == size(A, 1) || throw(ArgumentError("B must have the same number of rows as A"))
+    res = _pbh_test(te, A, λ -> [(λ*I - A) B], atol, rtol)
+    (; iscontrollable = res.full_rank, res.ranks, res.sigma_min, isstabilizable = res.full_rank_unstable, res.poles)
 end
-controllability(sys::AbstractStateSpace; kwargs...) = controllability(sys.A, sys.B; kwargs...)
+controllability(A::AbstractMatrix, B; kwargs...) = controllability(Continuous(), A, B; kwargs...)
+controllability(sys::AbstractStateSpace; kwargs...) = controllability(sys.timeevol, sys.A, sys.B; kwargs...)
 
 
 """
     observability(A, C; atol, rtol)
+    observability(te, A, C; atol, rtol)
+    observability(sys; atol, rtol)
 
+Check for observability and detectability of the pair `(A, C)` or `sys` using the Popov–Belevitch–Hautus (PBH) test.
 
-Check for observability of the pair `(A, C)` or `sys` using the PHB test.
+The return value is a named tuple with the fields
+- `isobservable`: `true` if the rank condition is met at all eigenvalues of `A`.
+- `ranks`: the rank of `[λI-A; C]` at each eigenvalue `λ` in `poles`.
+- `sigma_min`: the smallest singular value of `[λI-A; C]` at each eigenvalue `λ` in `poles`.
+- `isdetectable`: `true` if the rank condition is met at all eigenvalues of `A` that are not asymptotically stable, i.e., eigenvalues with nonnegative real part in continuous time and eigenvalues with magnitude greater than or equal to one in discrete time.
+- `poles`: the eigenvalues of `A` at which the test is performed.
 
-The return value contains the field `isobservable` which is `true` if the rank condition is met at all eigenvalues of `A`, and `false` otherwise. The returned structure also contains the rank and smallest singular value at each individual eigenvalue of `A` in the fields `ranks` and `sigma_min`.
+The treatment of the time evolution `te` and of repeated eigenvalues is described in the docstring of [`controllability`](@ref).
+
+See also [`obsv`](@ref).
 """
-function observability(A::AbstractMatrix{T}, C; atol::Real=0, rtol::Real=atol>0 ? 0 : size(A,1)*eps(float(T))) where T
-    n = LinearAlgebra.checksquare(A)
-    p = eigvals(A)
+function observability(te::TimeEvolType, A::AbstractMatrix{T}, C; atol::Real=0, rtol::Real=atol>0 ? 0 : size(A,1)*eps(float(T))) where T
+    LinearAlgebra.checksquare(A)
+    size(C, 2) == size(A, 1) || throw(ArgumentError("C must have the same number of columns as A"))
+    res = _pbh_test(te, A, λ -> [(λ*I - A); C], atol, rtol)
+    (; isobservable = res.full_rank, res.ranks, res.sigma_min, isdetectable = res.full_rank_unstable, res.poles)
+end
+observability(A::AbstractMatrix, C; kwargs...) = observability(Continuous(), A, C; kwargs...)
+observability(sys::AbstractStateSpace; kwargs...) = observability(sys.timeevol, sys.A, sys.C; kwargs...)
+
+"""
+    res = _pbh_test(te, A, pbh_matrix, atol, rtol)
+
+Evaluate the rank of `pbh_matrix(λ)` at the eigenvalues `λ` of `A` returned by `_pbh_eigenvalues`, and classify whether the rank is full at all eigenvalues and at all eigenvalues that are not asymptotically stable.
+"""
+function _pbh_test(te, A, pbh_matrix, atol, rtol)
+    n = size(A, 1)
+    p, tol = _pbh_eigenvalues(te, A)
     ranks = zeros(Int, n)
-    sigma_min = similar(A, float(T), n)
+    sigma_min = similar(A, float(real(eltype(p))), n)
     for i = 1:n
-        sigmas = svdvals([(p[i]*I - A); C])
-        r = count(>=(max(atol, rtol*sigmas[1])), sigmas)
-        ranks[i] = r
+        sigmas = svdvals(pbh_matrix(p[i]))
+        ranks[i] = count(>=(max(atol, rtol*sigmas[1])), sigmas)
         sigma_min[i] = sigmas[end]
     end
-    (; isobservable = all(==(n), ranks), ranks, sigma_min)
+    unstable = te isa ContinuousType ? real.(p) .>= -tol : abs.(p) .>= 1 - tol
+    (; full_rank = all(==(n), ranks), full_rank_unstable = all(==(n), @view(ranks[unstable])), ranks, sigma_min, poles = p)
 end
-observability(sys::AbstractStateSpace; kwargs...) = observability(sys.A, sys.C; kwargs...)
+
+"""
+    p, tol = _pbh_eigenvalues(te, A)
+
+Return the eigenvalues of `A` at which to evaluate the PBH test, together with a tolerance `tol` for the distance of an eigenvalue to the stability boundary.
+
+A computed eigenvalue of multiplicity `m` is perturbed by rounding errors of order `ϵ^(1/k)`, where `k ≤ m` is the size of the largest Jordan block of the eigenvalue, whereas the mean of the `m` computed eigenvalues is perturbed by rounding errors of order `ϵ`. Each cluster of `m` computed eigenvalues that passes the test of `count_eigval_multiplicity` for multiplicity `m` around the mean of the cluster is therefore replaced by this mean. The candidate clusters of an eigenvalue are the sets of its `m` nearest computed eigenvalues, `m = 2, 3, ...`, and the smallest `m` that passes the test is selected. Clusters located in the origin (one in discrete time) are subsequently replaced by the exact value.
+"""
+function _pbh_eigenvalues(te, A)
+    p = eigvals(A)
+    n = length(p)
+    RT = real(float(eltype(p)))
+    ϵ = eps(RT)
+    scale = n == 0 ? zero(RT) : max(maximum(abs, p), opnorm(A, 1))
+    tol = 100ϵ*scale # Tolerance for a simple eigenvalue on the stability boundary, as in `_nonintegrator_poles`
+    n == 0 && return p, tol
+    λ = copy(p)
+    assigned = falses(n)
+    for i = 1:n
+        assigned[i] && continue
+        order = sortperm(abs.(p .- p[i]))
+        for m = 2:n
+            members = order[1:m]
+            any(@view(assigned[members])) && break
+            c = sum(@view(p[members]))/m
+            r = (100ϵ)^(1/m)*scale # Radius of `count_eigval_multiplicity` for multiplicity m
+            if _is_eigval_cluster(p, c, m, r, scale, 100ϵ) && all(j -> abs(p[j] - c) <= r, members)
+                λ[members] .= c
+                assigned[members] .= true
+                break
+            end
+        end
+        assigned[i] = true
+    end
+    location = te isa ContinuousType ? 0 : 1
+    nint, inttol = count_eigval_multiplicity(λ, location; scale)
+    if nint > 0
+        λ[abs.(λ .- location) .<= inttol] .= location
+    end
+    λ, tol
+end
 
 """
     P = covar(sys, W)
