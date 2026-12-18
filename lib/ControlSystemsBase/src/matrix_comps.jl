@@ -181,14 +181,14 @@ Check for controllability and stabilizability of the pair `(A, B)` or `sys` usin
 
 The return value is a named tuple with the fields
 - `iscontrollable`: `true` if the rank condition is met at all eigenvalues of `A`.
-- `ranks`: the rank of `[λI-A B]` at each eigenvalue `λ` in `poles`.
+- `ranks`: the rank of `[λI-A B]` at each eigenvalue `λ` in `poles`, see below for repeated eigenvalues.
 - `sigma_min`: the smallest singular value of `[λI-A B]` at each eigenvalue `λ` in `poles`.
 - `isstabilizable`: `true` if the rank condition is met at all eigenvalues of `A` that are not asymptotically stable, i.e., eigenvalues with nonnegative real part in continuous time and eigenvalues with magnitude greater than or equal to one in discrete time.
-- `poles`: the eigenvalues of `A` at which the test is performed.
+- `poles`: the computed eigenvalues of `A`.
 
 The time evolution `te` (`Continuous` or `Discrete`) determines the stability region used for the stabilizability test. The method without `te` treats the pair as a continuous-time system, and the method accepting `sys` uses the time evolution of `sys`.
 
-A computed eigenvalue of `A` that belongs to a Jordan block of size `k` is perturbed by rounding errors of order `ϵ^(1/k)`, and the rank condition evaluated at a perturbed eigenvalue may be met although it is not met at the exact eigenvalue. Computed eigenvalues that form a cluster around a repeated eigenvalue, as determined by the test of `ControlSystemsBase.count_eigval_multiplicity`, are therefore replaced by the mean of the cluster, which is perturbed by rounding errors of order `ϵ`. Eigenvalues in the origin (one in discrete time) are replaced by the exact value. An eigenvalue is classified as not asymptotically stable if its distance to the stability boundary is smaller than a tolerance proportional to `ϵ` and the norm of `A`.
+A computed eigenvalue of `A` that belongs to a Jordan block of size `k` is perturbed by rounding errors of order `ϵ^(1/k)`, and the rank condition evaluated at a perturbed eigenvalue may be met although it is not met at the exact eigenvalue. For computed eigenvalues that form a cluster around a repeated eigenvalue, as determined by the test of `ControlSystemsBase.count_eigval_multiplicity`, the rank condition is therefore also evaluated at the mean of the cluster, which is perturbed by rounding errors of order `ϵ`, and for eigenvalues in the origin (one in discrete time) at the exact value. The fields `ranks` and `sigma_min` contain the smaller of the two values. An eigenvalue is classified as not asymptotically stable if its distance to the stability boundary is smaller than a tolerance proportional to `ϵ` and the norm of `A`.
 
 Technically, this function checks for controllability from the origin, also called reachability.
 
@@ -216,7 +216,7 @@ The return value is a named tuple with the fields
 - `ranks`: the rank of `[λI-A; C]` at each eigenvalue `λ` in `poles`.
 - `sigma_min`: the smallest singular value of `[λI-A; C]` at each eigenvalue `λ` in `poles`.
 - `isdetectable`: `true` if the rank condition is met at all eigenvalues of `A` that are not asymptotically stable, i.e., eigenvalues with nonnegative real part in continuous time and eigenvalues with magnitude greater than or equal to one in discrete time.
-- `poles`: the eigenvalues of `A` at which the test is performed.
+- `poles`: the computed eigenvalues of `A`.
 
 The treatment of the time evolution `te` and of repeated eigenvalues is described in the docstring of [`controllability`](@ref).
 
@@ -234,37 +234,45 @@ observability(sys::AbstractStateSpace; kwargs...) = observability(sys.timeevol, 
 """
     res = _pbh_test(te, A, pbh_matrix, atol, rtol)
 
-Evaluate the rank of `pbh_matrix(λ)` at the eigenvalues `λ` of `A` returned by `_pbh_eigenvalues`, and classify whether the rank is full at all eigenvalues and at all eigenvalues that are not asymptotically stable.
+Evaluate the rank of `pbh_matrix(z)` at each computed eigenvalue `p[i]` of `A` and at the point `λ[i]` returned by `_pbh_eigenvalues`, and record the smaller rank and smallest singular value. The smallest singular value of `pbh_matrix(z)` is Lipschitz continuous in `z` with constant one, so the additional evaluation reveals a rank deficiency at an accurately located repeated eigenvalue without concealing a rank deficiency at an accurately computed simple eigenvalue. An eigenvalue is classified as not asymptotically stable if `p[i]` or `λ[i]` is.
 """
 function _pbh_test(te, A, pbh_matrix, atol, rtol)
     n = size(A, 1)
-    p, tol = _pbh_eigenvalues(te, A)
+    p, λ, tol = _pbh_eigenvalues(te, A)
     ranks = zeros(Int, n)
-    sigma_min = similar(A, float(real(eltype(p))), n)
-    for i = 1:n
-        sigmas = svdvals(pbh_matrix(p[i]))
-        ranks[i] = count(>=(max(atol, rtol*sigmas[1])), sigmas)
-        sigma_min[i] = sigmas[end]
+    sigma_min = zeros(float(real(eltype(λ))), n)
+    function rank_and_sigma_min(z)
+        sigmas = svdvals(pbh_matrix(z))
+        count(>=(max(atol, rtol*sigmas[1])), sigmas), sigmas[end]
     end
-    unstable = te isa ContinuousType ? real.(p) .>= -tol : abs.(p) .>= 1 - tol
-    (; full_rank = all(==(n), ranks), full_rank_unstable = all(==(n), @view(ranks[unstable])), ranks, sigma_min, poles = p)
+    for i = 1:n
+        ranks[i], sigma_min[i] = rank_and_sigma_min(p[i])
+        if λ[i] != p[i]
+            r, σ = rank_and_sigma_min(λ[i])
+            ranks[i] = min(ranks[i], r)
+            sigma_min[i] = min(sigma_min[i], σ)
+        end
+    end
+    unstable(z) = te isa ContinuousType ? real(z) >= -tol : abs(z) >= 1 - tol
+    isunstable = unstable.(p) .| unstable.(λ)
+    (; full_rank = all(==(n), ranks), full_rank_unstable = all(==(n), @view(ranks[isunstable])), ranks, sigma_min, poles = p)
 end
 
 """
-    p, tol = _pbh_eigenvalues(te, A)
+    p, λ, tol = _pbh_eigenvalues(te, A)
 
-Return the eigenvalues of `A` at which to evaluate the PBH test, together with a tolerance `tol` for the distance of an eigenvalue to the stability boundary.
+Return the computed eigenvalues `p` of `A`, the points `λ` at which the PBH test is additionally evaluated, and a tolerance `tol` for the distance of an eigenvalue to the stability boundary.
 
-A computed eigenvalue of multiplicity `m` is perturbed by rounding errors of order `ϵ^(1/k)`, where `k ≤ m` is the size of the largest Jordan block of the eigenvalue, whereas the mean of the `m` computed eigenvalues is perturbed by rounding errors of order `ϵ`. Each cluster of `m` computed eigenvalues that passes the test of `count_eigval_multiplicity` for multiplicity `m` around the mean of the cluster is therefore replaced by this mean. The candidate clusters of an eigenvalue are the sets of its `m` nearest computed eigenvalues, `m = 2, 3, ...`, and the smallest `m` that passes the test is selected. Clusters located in the origin (one in discrete time) are subsequently replaced by the exact value.
+A computed eigenvalue of multiplicity `m` is perturbed by rounding errors of order `ϵ^(1/k)`, where `k ≤ m` is the size of the largest Jordan block of the eigenvalue, whereas the mean of the `m` computed eigenvalues is perturbed by rounding errors of order `ϵ`. Each cluster of `m` computed eigenvalues that passes the test of `count_eigval_multiplicity` for multiplicity `m` around the mean of the cluster is therefore represented by this mean in `λ`. The candidate clusters of an eigenvalue are the sets of its `m` nearest computed eigenvalues, `m = 2, 3, ...`, and the smallest `m` that passes the test is selected. Entries of `λ` located in the origin (one in discrete time) are subsequently set to the exact value.
 """
 function _pbh_eigenvalues(te, A)
-    p = eigvals(A)
+    p = Vector(eigvals(A))
     n = length(p)
     RT = real(float(eltype(p)))
     ϵ = eps(RT)
     scale = n == 0 ? zero(RT) : max(maximum(abs, p), opnorm(A, 1))
     tol = 100ϵ*scale # Tolerance for a simple eigenvalue on the stability boundary, as in `_nonintegrator_poles`
-    n == 0 && return p, tol
+    n == 0 && return p, p, tol
     λ = copy(p)
     assigned = falses(n)
     for i = 1:n
@@ -288,7 +296,7 @@ function _pbh_eigenvalues(te, A)
     if nint > 0
         λ[abs.(λ .- location) .<= inttol] .= location
     end
-    λ, tol
+    p, λ, tol
 end
 
 """

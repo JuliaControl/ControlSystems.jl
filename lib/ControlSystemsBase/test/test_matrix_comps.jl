@@ -536,7 +536,7 @@ for seed in 1:5, λ in (0.0, -1.0, 1.0)
     res = controllability(A, T*[0.0; 1; 0; 1;;])
     @test !res.iscontrollable
     @test res.isstabilizable == (λ < 0)
-    @test count(≈(λ, atol=1e-12), res.poles) == 3
+    @test count(≈(λ, atol=1e-6), res.poles) == 3
     res = observability(A', (T*[0.0; 1; 0; 1;;])')
     @test !res.isobservable
     @test res.isdetectable == (λ < 0)
@@ -557,6 +557,19 @@ let # A double complex eigenvalue in a Jordan block that is not controllable
     @test res.isstabilizable
 end
 @test controllability(zeros(0, 0), zeros(0, 1)).isstabilizable
+# Distinct eigenvalues that are merged into a cluster or located in the origin up to the tolerance
+# of `count_eigval_multiplicity`. The rank condition is not met at the exactly computed eigenvalue.
+for A in (diagm([3e-8, -1e-8, -1.0]), diagm([2.0, 2+1e-7, -1.0]), diagm([1e-8, -1e-8, -1.0]))
+    res = controllability(A, [0.0; 1; 1;;])
+    @test !res.iscontrollable
+    @test !res.isstabilizable
+    @test !observability(A, [0.0 1 1]).isobservable
+    @test !observability(A, [0.0 1 1]).isdetectable
+    @test controllability(A, [1.0; 1; 1;;]).iscontrollable
+end
+res = controllability(diagm([1e-11, -1e4]), [0.0; 1;;])
+@test !res.iscontrollable
+@test !res.isstabilizable
 
 
 ## https://github.com/JuliaControl/ControlSystems.jl/issues/1014
